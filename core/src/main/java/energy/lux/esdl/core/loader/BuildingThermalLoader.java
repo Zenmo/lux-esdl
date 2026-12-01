@@ -123,13 +123,24 @@ public class BuildingThermalLoader {
     /**
      * The heating of a house with a heat pump is built from the heat pump, see
      * GridConnectionAssetIterator, because the heat stores are sized on it. The ESDL states the
-     * heat demand of the other houses nowhere, so they get the LUX defaults.
+     * heat demand of the other houses nowhere, so they get the LUX defaults, unless a heat grid
+     * heats them (see {@link DistrictHeating}): then they get no heat demand at all.
      */
     private void loadGenericBuilding(GenericBuilding building, GridConnection luxGridConnection) {
         // Lux complains if these are not set
         luxGridConnection.p_energyLabel = toLuxEnergyLabel(building.getEnergyLabel());
         luxGridConnection.p_insulationLabel = toLuxInsulationLabel(building.getEnergyLabel());
 
+        if (DistrictHeating.heatsTheHousesOf(building)) {
+            if (HeatingChainFinder.containsHeatPump(building)) {
+                throw new EsdlException(String.format(
+                        "Building %s has a heat pump, but the measure %s says a heat grid heats the houses",
+                        building.getName(),
+                        DistrictHeating.measureName
+                ));
+            }
+            return;
+        }
         if (!HeatingChainFinder.containsHeatPump(building)) {
             addBuildingHeatModel(building, luxGridConnection);
             addDefaultHotWaterDemand(luxGridConnection);

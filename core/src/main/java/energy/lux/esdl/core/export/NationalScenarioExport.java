@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -30,6 +31,9 @@ import java.util.stream.Stream;
  * It is one pass: an ESDL does not react to those after it, so the first ones plan on a market that is emptier than it
  * ends up. The order is therefore shuffled, so that this does not favour a pocket or an archetype. The seed is fixed,
  * so a chain can be repeated.
+ * <p>
+ * The order can also be given as a file, so that the chains of several scenarios run their pockets and archetypes in
+ * the same order, see {@link #chainOrder(List, Path)}.
  * <p>
  * A chain can follow on another one: it then starts from the end price of the last ESDL of that chain instead of from
  * the day-ahead price.
@@ -51,8 +55,11 @@ public class NationalScenarioExport {
         var output = System.getProperty("chainOutput", "");
         var outputDirectory = output.isBlank() ? directory.resolve("lux_results").resolve(scenarioKey) : Path.of(output);
 
-        var chain = chainOrder(findEsdls(directory, scenarioKey, parsePockets(System.getProperty("pockets", ""))));
-        logger.info("Chain of {} ESDLs of {}, results in {}", chain.size(), scenarioKey, outputDirectory.toAbsolutePath());
+        var esdls = findEsdls(directory, scenarioKey, parsePockets(System.getProperty("pockets", "")));
+        var orderFile = System.getProperty("chainOrder", "");
+        var chain = orderFile.isBlank() ? chainOrder(esdls) : chainOrder(esdls, Path.of(orderFile));
+        logger.info("Chain of {} ESDLs of {}, in the order of {}, results in {}", chain.size(), scenarioKey,
+                orderFile.isBlank() ? "seed " + orderSeed : orderFile, outputDirectory.toAbsolutePath());
 
         double[] startPrice_eurpMWh = null;
         var previousCurve = System.getProperty("followOn", "");
@@ -143,8 +150,49 @@ public class NationalScenarioExport {
     static List<NationalScenarioEsdl> chainOrder(List<NationalScenarioEsdl> esdls) {
         var chain = new ArrayList<>(esdls);
         // Sorted first, so that the order does not depend on how the file system lists the files.
-        chain.sort(Comparator.comparingInt(NationalScenarioEsdl::pocket).thenComparingInt(NationalScenarioEsdl::archetype));
+        chain.sort(Comparator.comparingInt(NationalScenarioEsdl::pocket)
+                .thenComparingInt(NationalScenarioEsdl::archetype)
+                .thenComparing(NationalScenarioEsdl::districtHeating));
         Collections.shuffle(chain, new Random(orderSeed));
+        return chain;
+    }
+
+    private static final String orderHeader = "position,pocket,archetype";
+
+    /**
+     * The ESDLs in the order of a file that names no scenario, so that it holds for every scenario:
+     * <pre>
+     * position,pocket,archetype
+     * 1,1,3wDH
+     * 2,1,7
+     * </pre>
+     * It has to list every ESDL exactly once, and nothing else.
+     */
+    static List<NationalScenarioEsdl> chainOrder(List<NationalScenarioEsdl> esdls, Path orderFile) throws IOException {
+        var unlisted = new LinkedHashMap<String, NationalScenarioEsdl>();
+        for (var esdl : chainOrder(esdls)) {
+            unlisted.put(esdl.pocket() + "," + esdl.label(), esdl);
+        }
+        var lines = Files.readAllLines(orderFile).stream().map(String::trim).filter(line -> !line.isEmpty()).toList();
+        if (lines.isEmpty() || !lines.get(0).equals(orderHeader)) {
+            throw new EsdlException(orderFile + " does not start with " + orderHeader);
+        }
+        var chain = new ArrayList<NationalScenarioEsdl>();
+        for (var line : lines.subList(1, lines.size())) {
+            var cells = line.split(",", -1);
+            if (cells.length != 3 || !cells[0].trim().equals(String.valueOf(chain.size() + 1))) {
+                throw new EsdlException(orderFile + ": expected position " + (chain.size() + 1) + ",<pocket>,<archetype> instead of " + line);
+            }
+            var esdl = unlisted.remove(cells[1].trim() + "," + cells[2].trim());
+            if (esdl == null) {
+                throw new EsdlException(orderFile + ": there is no ESDL of pocket " + cells[1].trim() + ", archetype "
+                        + cells[2].trim() + ", or it is listed twice");
+            }
+            chain.add(esdl);
+        }
+        if (!unlisted.isEmpty()) {
+            throw new EsdlException(orderFile + " does not list " + unlisted.values().stream().map(NationalScenarioEsdl::name).toList());
+        }
         return chain;
     }
 

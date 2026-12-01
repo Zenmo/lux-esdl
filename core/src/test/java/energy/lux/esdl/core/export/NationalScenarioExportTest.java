@@ -48,6 +48,46 @@ public class NationalScenarioExportTest {
     }
 
     @Test
+    public void aFileNameEndingInWDHStandsForTheHousesWithDistrictHeating() {
+        var esdl = NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_dyn_lokaal_arch4wDH.esdl"));
+
+        assertThat(esdl.representedArchetype()).isEqualTo(new RepresentedArchetype("km", 1, "4wDH", 0.8));
+        assertThat(esdl.name()).isEqualTo("pocket1_km_hoog_dyn_lokaal_arch4wDH");
+        assertThat(esdl.scenarioKey()).isEqualTo("km_hoog_dyn_lokaal");
+    }
+
+    @Test
+    public void theModelComparisonNamesTheScenarioKeyFirst() {
+        var esdl = NationalScenarioEsdl.of(Path.of("meerflex_hoog_dyn_lokaal_pocket1_archetype4.esdl"));
+
+        assertThat(esdl.representedArchetype()).isEqualTo(new RepresentedArchetype("meerflex", 1, "4woDH", 0.8));
+        assertThat(esdl.scenarioKey()).isEqualTo("meerflex_hoog_dyn_lokaal");
+        assertThat(esdl.label()).isEqualTo("4");
+        assertThat(esdl.name()).isEqualTo("meerflex_hoog_dyn_lokaal_pocket1_archetype4");
+        assertThat(NationalScenarioEsdl.isNamedAsOne(Path.of("scenario_13_normalised.esdl"))).isFalse();
+    }
+
+    // A version after the scenario key names the run; it does not change what the ESDL stands for.
+    @Test
+    public void aVersionedScenarioKeyStandsForTheSameArchetype() {
+        var esdl = NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_tou_dyn_lokaal_1.1_arch3wDH.esdl"));
+
+        assertThat(esdl.scenarioKey()).isEqualTo("km_hoog_tou_dyn_lokaal_1.1");
+        assertThat(esdl.representedArchetype()).isEqualTo(new RepresentedArchetype("km", 1, "3wDH", 0.8));
+    }
+
+    @Test
+    public void theOrderOfAnArchetypeWithAndWithoutDistrictHeatingDoesNotDependOnHowTheFilesAreListed() {
+        var both = List.of(
+                NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_tou_arch1wDH.esdl")),
+                NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_tou_arch1.esdl")),
+                esdl(1, 2)
+        );
+
+        assertThat(NationalScenarioExport.chainOrder(both.reversed())).isEqualTo(NationalScenarioExport.chainOrder(both));
+    }
+
+    @Test
     public void everyEsdlStartsFromThePriceTheOneBeforeItLeft() throws Exception {
         NationalScenarioExport.runChain(chain, null, directory, this::fakeRun);
 
@@ -112,6 +152,62 @@ public class NationalScenarioExportTest {
         Collections.reverse(reversed);
 
         assertThat(NationalScenarioExport.chainOrder(reversed)).isEqualTo(NationalScenarioExport.chainOrder(chain));
+    }
+
+    private static final List<NationalScenarioEsdl> withDistrictHeating = List.of(
+            NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_dam_1.1_arch1.esdl")),
+            NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_dam_1.1_arch1wDH.esdl")),
+            NationalScenarioEsdl.of(Path.of("pocket1_km_hoog_dam_1.1_arch2.esdl"))
+    );
+
+    private Path orderFile(String... lines) throws Exception {
+        var file = directory.resolve("chain_order.csv");
+        Files.write(file, List.of(lines));
+        return file;
+    }
+
+    @Test
+    public void anOrderFileSetsTheOrderOfEveryScenario() throws Exception {
+        var file = orderFile("position,pocket,archetype", "1,1,1wDH", "2,1,2", "3,1,1");
+        var other = withDistrictHeating.stream()
+                .map(esdl -> NationalScenarioEsdl.of(Path.of(esdl.name().replace("km_hoog_dam_1.1", "km_hoog_tou_1.1") + ".esdl")))
+                .toList();
+
+        assertThat(NationalScenarioExport.chainOrder(withDistrictHeating, file)).extracting(NationalScenarioEsdl::name)
+                .containsExactly("pocket1_km_hoog_dam_1.1_arch1wDH", "pocket1_km_hoog_dam_1.1_arch2", "pocket1_km_hoog_dam_1.1_arch1");
+        assertThat(NationalScenarioExport.chainOrder(other.reversed(), file)).extracting(NationalScenarioEsdl::label)
+                .containsExactly("1wDH", "2", "1");
+    }
+
+    @Test
+    public void anOrderFileThatMissesAnEsdlIsRefused() throws Exception {
+        var file = orderFile("position,pocket,archetype", "1,1,1wDH", "2,1,2");
+
+        assertThatThrownBy(() -> NationalScenarioExport.chainOrder(withDistrictHeating, file))
+                .isInstanceOf(EsdlException.class)
+                .hasMessageContaining("pocket1_km_hoog_dam_1.1_arch1]");
+    }
+
+    @Test
+    public void anOrderFileThatListsAnEsdlTwiceOrOneThatIsNotThereIsRefused() throws Exception {
+        var twice = orderFile("position,pocket,archetype", "1,1,1wDH", "2,1,2", "3,1,1", "4,1,1");
+        assertThatThrownBy(() -> NationalScenarioExport.chainOrder(withDistrictHeating, twice))
+                .isInstanceOf(EsdlException.class)
+                .hasMessageContaining("archetype 1, or it is listed twice");
+
+        var absent = orderFile("position,pocket,archetype", "1,1,1wDH", "2,1,2", "3,1,1", "4,1,2wDH");
+        assertThatThrownBy(() -> NationalScenarioExport.chainOrder(withDistrictHeating, absent))
+                .isInstanceOf(EsdlException.class)
+                .hasMessageContaining("archetype 2wDH");
+    }
+
+    @Test
+    public void anOrderFileWithAPositionOutOfOrderIsRefused() throws Exception {
+        var file = orderFile("position,pocket,archetype", "1,1,1wDH", "3,1,2", "2,1,1");
+
+        assertThatThrownBy(() -> NationalScenarioExport.chainOrder(withDistrictHeating, file))
+                .isInstanceOf(EsdlException.class)
+                .hasMessageContaining("expected position 2");
     }
 
     @Test

@@ -59,11 +59,20 @@ public class RootIterator {
     private static final double evMinimumChargePower_kW = 1.4;
     private static final double evMinimumDischargePower_kW = 4.1;
     /**
-     * Below this COP the aggregator gives the heat pump of a hybrid no room in its plan and the
-     * gas burner heats. The ESDL states nothing on it; 3.0 is the value of the old forecast and
-     * probably high, to be tuned.
+     * Below this COP the heat pump of a hybrid does not run and the gas burner heats: the aggregator gives it no room in
+     * its plan, and a house it does not plan switches the same way. The ESDL states nothing on it. 1.9 since 2026-12-01;
+     * before that 3.0, the value of the old forecast.
      */
-    private static final double hybridHeatPumpCOPSwitch_r = 3.0;
+    static final double hybridHeatPumpCOPSwitch_r = 1.9;
+    /**
+     * What a house pays on top of the day-ahead price for every kWh it imports; feeding in earns only the price. VAT is
+     * the Dutch 21%, also over the energy tax and the time of use tariff: the grid operators' transport tariffs are set
+     * without VAT (ACM ontwerpbesluit ACM/UIT/683604 on volume- and time-dependent tariffs says nothing of VAT) and the
+     * supplier charges VAT over the whole bill. The energy tax is the 2026 rate of the first bracket for electricity,
+     * EUR 0.11085/kWh with VAT, so 0.09161 without. The ESDL states neither.
+     */
+    private static final double vat_fr = 0.21;
+    private static final double energyTax_eurpMWh = 91.61;
     private static final Duration shortestUsableIrradiance = Duration.ofDays(364);
 
     /**
@@ -134,6 +143,7 @@ public class RootIterator {
         setTimeOfUseTariff(energyModel, timeOfUseTariffProfile);
         setChargePointSettings(area, energyModel);
         setHybridHeatPumpCOPSwitch(energyModel);
+        setImportTaxes(energyModel);
         // After the charge point settings, which switch V2G on.
         MarketFeedbackWeightsLoader.setMarketFeedbackWeights(energyModel, representedArchetype);
 
@@ -479,6 +489,23 @@ public class RootIterator {
                 "Set the hybrid heat pump COP switch of {} aggregators to {}",
                 aggregators,
                 hybridHeatPumpCOPSwitch_r
+        );
+    }
+
+    private static void setImportTaxes(EnergyModel luxEngine) {
+        var aggregators = 0;
+        for (var energyCoop : luxEngine.pop_energyCoops) {
+            if (energyCoop.f_getAggregatorEnergyManagement() instanceof J_ISIE_Aggregator_EMS aggregator) {
+                aggregator.setImportTaxes(vat_fr, energyTax_eurpMWh);
+                aggregators++;
+            }
+        }
+
+        logger.info(
+                "Set the import taxes of {} aggregators to {} VAT and {} EUR/MWh energy tax",
+                aggregators,
+                vat_fr,
+                energyTax_eurpMWh
         );
     }
 

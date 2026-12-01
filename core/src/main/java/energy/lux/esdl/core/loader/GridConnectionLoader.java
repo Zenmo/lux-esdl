@@ -329,8 +329,8 @@ public class GridConnectionLoader {
 
     private static void checkHeatingAsset(EConnection eConnection, EnergyModel energyModel, GridConnection luxGridConnection) {
         // Some houses, like beca94a3-5a38-4a62-ad76-43c7948f9fc7 in BU31_veelflex.esdl, have no heating asset.
-        // We give these houses a gas burner
-        if (luxGridConnection.c_heatingAssets.isEmpty()) {
+        // We give these houses a gas burner, unless a heat grid heats them: they then have no heat demand either.
+        if (luxGridConnection.c_heatingAssets.isEmpty() && !DistrictHeating.heatsTheHousesOf(eConnection)) {
             double outputPower_kW = 10;
             assetCreator.f_addHeatAsset(luxGridConnection, OL_GridConnectionHeatingType.GAS_BURNER, outputPower_kW, energyModel, energyModel.avgc_data);
             luxGridConnection.f_addHeatManagement(OL_GridConnectionHeatingType.GAS_BURNER, false, new J_HeatingPreferences());

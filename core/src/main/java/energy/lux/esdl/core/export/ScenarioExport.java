@@ -3,6 +3,7 @@ package energy.lux.esdl.core.export;
 import energy.lux.esdl.core.ESDLReader;
 import energy.lux.esdl.core.LuxModelFactory;
 import energy.lux.esdl.core.iterator.RootIterator;
+import energy.lux.esdl.core.loader.GridConnectionLoader;
 import energy.lux.esdl.core.loader.marketfeedback.RepresentedArchetype;
 import energy.lux.esdl.core.util.CollectionUtil;
 import esdl.Asset;
@@ -120,9 +121,10 @@ public class ScenarioExport {
         // fleet: the planned fleet of the file stands for all flex assets in the country.
         ISIE_SCENARIO_11_NATIONAL_FLEET("../../../ISIE/Scenarios/Scenarios Modelvergelijking/scenario_11_normalised.esdl"),
         ISIE_SCENARIO_12_NATIONAL_FLEET("../../../ISIE/Scenarios/Scenarios Modelvergelijking/scenario_12_normalised.esdl"),
-        // The first of the national scenario: one ESDL per pocket and archetype without district heating.
+        // The first of the national scenario (round 1.0, its pocket 1 folder renamed km_hoog_tou_1.0): one ESDL per pocket
+        // and archetype without district heating.
         ISIE_NATIONAL_POCKET1_KM_HOOG_TOU_ARCH1(
-                "../../../ISIE/Scenarios/National Scenario/pocket_1/km_hoog_tou/pocket1_km_hoog_tou_arch1.esdl",
+                "../../../ISIE/Scenarios/National Scenario/pocket_1/km_hoog_tou_1.0/pocket1_km_hoog_tou_arch1.esdl",
                 new RepresentedArchetype("km", 1, "1woDH", 0.8)
         );
 
@@ -233,53 +235,68 @@ public class ScenarioExport {
         return aggregators.stream().mapToDouble(counter).sum();
     }
 
+    private static GridConnection findExportHouse(EnergySystem esdl, EnergyModel energyModel) {
+        var wantedId = chooseExportHouse(esdl).getId();
+        return CollectionUtil.findSingle(
+                energyModel.c_gridConnections,
+                gridConnection -> Objects.equals(gridConnection.p_gridConnectionID, wantedId)
+        );
+    }
+
     /**
      * A house is only interesting to export if it actually has assets on it, so the first house
      * carrying all of {@link #wantedHouseAssets} is exported.
+     * <p>
+     * Only houses with a dynamic contract count: the aggregator steers those, so their profiles
+     * show what the price signals and measures do, and the export of one run compares with that of
+     * another. A file without any dynamic contract (a base run without flexibility) exports from all
+     * of its houses instead.
      * <p>
      * Neither congestion file has one: they hold four batteries each and none of those sits on a
      * house that also has a heat pump and a charge point. So the house with the most of them is
      * taken instead, the first one in the order the ESDL lists them.
      */
-    private static GridConnection findExportHouse(EnergySystem esdl, EnergyModel energyModel) {
-        EConnection bestConnection = null;
-        var bestAssets = List.<String>of();
-
+    static EConnection chooseExportHouse(EnergySystem esdl) {
+        var connections = new ArrayList<EConnection>();
         var iterator = esdl.eAllContents();
         while (iterator.hasNext()) {
             EObject eObject = iterator.next();
-            if (!(eObject instanceof EConnection eConnection) || eConnection.getId() == null) {
-                continue;
+            if (eObject instanceof EConnection eConnection && eConnection.getId() != null) {
+                connections.add(eConnection);
             }
+        }
+        if (connections.isEmpty()) {
+            throw new IllegalStateException("No EConnection with an id found in the ESDL");
+        }
 
+        var candidates = connections.stream().filter(GridConnectionLoader::hasDynamicContract).toList();
+        if (candidates.isEmpty()) {
+            logger.info("No house has a dynamic contract, so the export house is chosen from all houses");
+            candidates = connections;
+        }
+
+        EConnection bestConnection = candidates.get(0);
+        var bestAssets = wantedAssetsOf(bestConnection);
+        for (var eConnection : candidates) {
+            if (bestAssets.size() == wantedHouseAssets.size()) {
+                break;
+            }
             var assets = wantedAssetsOf(eConnection);
             if (assets.size() > bestAssets.size()) {
                 bestConnection = eConnection;
                 bestAssets = assets;
             }
-            if (bestAssets.size() == wantedHouseAssets.size()) {
-                break;
-            }
-        }
-
-        if (bestConnection == null) {
-            throw new IllegalStateException("No EConnection with an id found in the ESDL");
         }
 
         if (bestAssets.size() < wantedHouseAssets.size()) {
             logger.warn(
                     "No house has all of {}. Exporting {}, which has {}.",
-                    wantedHouseAssets, nameOf(bestConnection), bestAssets
+                    wantedHouseAssets.keySet(), nameOf(bestConnection), bestAssets
             );
         } else {
             logger.info("Exporting house {} with {}", nameOf(bestConnection), bestAssets);
         }
-
-        var wantedId = bestConnection.getId();
-        return CollectionUtil.findSingle(
-                energyModel.c_gridConnections,
-                gridConnection -> Objects.equals(gridConnection.p_gridConnectionID, wantedId)
-        );
+        return bestConnection;
     }
 
     private static List<String> wantedAssetsOf(EConnection eConnection) {

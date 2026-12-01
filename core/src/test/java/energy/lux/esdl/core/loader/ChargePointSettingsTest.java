@@ -23,15 +23,50 @@ public class ChargePointSettingsTest {
                 "{\"min_charge_rate_kwh\": 1.4, \"min_soc_percentage_v2g\": 0.3, \"efficiency\": 0.95, \"capacity_kwh\": 75.0}"
         ));
 
-        assertThat(settings).isEqualTo(new ChargePointSettings(1.4, 0.3, 0.95, 75.0));
+        assertThat(settings).isEqualTo(new ChargePointSettings(1.4, 0.3, 0.95, 75.0, null));
         assertThat(settings.statesV2G()).isTrue();
+    }
+
+    // As scenario-decorator 1.0.2 writes it: every charge point states the V2G floor, implements_v2g says which EV uses it.
+    @Test
+    public void readsTheDescriptionWithOptionalV2G() {
+        var settings = ChargePointSettings.read(chargingStationDescribedAs(
+                "{\"min_charge_rate_kw\": 1.4, \"min_soc_percentage_v2g\": 0.3, \"efficiency\": 0.95, "
+                        + "\"fraction_ev_v2g\": 0.143, \"capacity_kwh\": 75.0, \"implements_v2g\": false}"
+        ));
+
+        assertThat(settings).isEqualTo(new ChargePointSettings(1.4, 0.3, 0.95, 75.0, false));
+        assertThat(settings.statesV2G()).isFalse();
+    }
+
+    @Test
+    public void implementsV2GSwitchesV2GOn() {
+        var settings = ChargePointSettings.read(chargingStationDescribedAs(
+                "{\"min_soc_percentage_v2g\": 0.3, \"implements_v2g\": true}"
+        ));
+
+        assertThat(settings.statesV2G()).isTrue();
+    }
+
+    @Test
+    public void differentOldAndNewMinimumChargePowerIsRefused() {
+        var chargingStation = chargingStationDescribedAs("{\"min_charge_rate_kw\": 1.4, \"min_charge_rate_kwh\": 4.2}");
+
+        assertThatThrownBy(() -> ChargePointSettings.read(chargingStation)).isInstanceOf(EsdlException.class);
+    }
+
+    @Test
+    public void implementsV2GThatIsNotABooleanIsRefused() {
+        var chargingStation = chargingStationDescribedAs("{\"implements_v2g\": \"yes\"}");
+
+        assertThatThrownBy(() -> ChargePointSettings.read(chargingStation)).isInstanceOf(EsdlException.class);
     }
 
     @Test
     public void leftOutKeysAreNull() {
         var settings = ChargePointSettings.read(chargingStationDescribedAs("{\"capacity_kwh\": 60}"));
 
-        assertThat(settings).isEqualTo(new ChargePointSettings(null, null, null, 60.0));
+        assertThat(settings).isEqualTo(new ChargePointSettings(null, null, null, 60.0, null));
         assertThat(settings.statesV2G()).isFalse();
     }
 

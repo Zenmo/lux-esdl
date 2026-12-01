@@ -122,6 +122,8 @@ tasks.register<JavaExec>("exportScenario") {
 //   -Ppockets=1,3           only these pockets; all of them by default
 //   -PfollowOn=<curve csv>  (absolute path) start from the end price of this curve instead of the day-ahead price
 //   -PchainOutput=<folder>  (absolute path) where the results go; a chain of other ESDLs needs a folder of its own
+//   -PchainOrder=<csv>      (absolute path) run the ESDLs in the order of this file (position,pocket,archetype)
+//                           instead of the shuffle with the fixed seed, e.g. to run several scenarios in one order
 tasks.register<JavaExec>("exportNationalScenario") {
     group = "application"
     description = "Run the ESDLs of a national scenario as a chain and export their results and price curves."
@@ -133,6 +135,7 @@ tasks.register<JavaExec>("exportNationalScenario") {
     systemProperty("pockets", (project.findProperty("pockets") ?: "") as String)
     systemProperty("followOn", (project.findProperty("followOn") ?: "") as String)
     systemProperty("chainOutput", (project.findProperty("chainOutput") ?: "") as String)
+    systemProperty("chainOrder", (project.findProperty("chainOrder") ?: "") as String)
     systemProperty("lux.nationalScenarioDirectory", rootDir.resolve("../ISIE/Scenarios/National Scenario").canonicalPath)
     luxPythonExecutable.orNull?.let { systemProperty("lux.pythonExecutable", it) }
 }

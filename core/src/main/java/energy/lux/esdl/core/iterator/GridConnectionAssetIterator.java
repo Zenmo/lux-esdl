@@ -310,6 +310,8 @@ public class GridConnectionAssetIterator extends EsdlSwitch<SwitchStatus> {
                 spaceHeatingDemand
         );
         heatingManagement.setPlannedByAggregator(GridConnectionLoader.hasDynamicContract(entryPoint));
+        // The aggregator sets it again on the houses it manages; this covers the houses it does not.
+        heatingManagement.setHybridCOPSwitch_r(RootIterator.hybridHeatPumpCOPSwitch_r);
         luxGridConnection.f_setHeatingManagement(heatingManagement);
     }
 
